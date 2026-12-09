@@ -104,6 +104,11 @@ func TestSchedulingComparison(t *testing.T) {
 		if batch.Submitted != 3 || batch.Passed != 3 || batch.PeakClaimed < 1 || batch.PeakClaimed > batch.Slots {
 			t.Errorf("slots=%d peak=%d passed=%d/%d", batch.Slots, batch.PeakClaimed, batch.Passed, batch.Submitted)
 		}
+		for _, task := range batch.Tasks {
+			if task.Verification.Passed && (task.QueueWaitMS == nil || task.SetupMS == nil || task.ExecToCommitMS == nil) {
+				t.Errorf("slots=%d task=%s completed without all three timing boundaries", batch.Slots, task.ID)
+			}
+		}
 	}
 }
 

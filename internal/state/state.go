@@ -310,15 +310,25 @@ func (s *Store) Accept(ctx context.Context, ws, id string, input Input, maxQueue
 }
 
 func (s *Store) Claim() (Result, Input, error) {
-	// A single SQLite statement commits the claim before returning to the worker.
-	return scan(s.db.QueryRow(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Result{}, Input{}, err
+	}
+	defer tx.Rollback()
+	// Sample after acquiring the store's SQLite connection. An acceptance
+	// transaction may have committed while the worker was waiting for it.
+	r, input, err := scan(tx.QueryRow(`
  UPDATE executions SET status='dispatching', claimed=?
  WHERE (workspace,request) = (
   SELECT e.workspace,e.request FROM executions e JOIN workspaces w ON e.workspace=w.id
   WHERE w.state='ready' AND e.status='queued'
    AND NOT EXISTS (SELECT 1 FROM executions other WHERE other.workspace=e.workspace AND other.status IN ('dispatching','interrupted_unknown'))
-  ORDER BY e.accepted,e.workspace,e.request LIMIT 1
+  ORDER BY e.rowid LIMIT 1
  ) AND status='queued' RETURNING `+columns, Now()))
+	if err != nil {
+		return r, input, err
+	}
+	return r, input, tx.Commit()
 }
 
 func (s *Store) MarkExec(r *Result, id string) error {
