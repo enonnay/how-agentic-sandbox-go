@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 func TestBackupCommittedWALAndVerifier(t *testing.T) {

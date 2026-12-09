@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"how-agentic-sandbox-go/internal/migration"
-	"how-agentic-sandbox-go/internal/server"
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/migration"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/server"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 var ErrHandoff = errors.New("migration paused; handoff generated")

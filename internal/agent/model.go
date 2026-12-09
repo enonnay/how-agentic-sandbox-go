@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"how-agentic-sandbox-go/internal/migration"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/migration"
 )
 
 type Function struct {

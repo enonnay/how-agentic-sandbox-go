@@ -14,7 +14,7 @@ import (
 
 	"github.com/docker/docker/client"
 
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 func TestEngineExecProtocol(t *testing.T) {

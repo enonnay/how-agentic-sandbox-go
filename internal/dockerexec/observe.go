@@ -16,7 +16,7 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 type execState struct {

@@ -1,4 +1,4 @@
-module how-agentic-sandbox-go
+module github.com/enonnay/how-agentic-sandbox-go
 
 go 1.26.0
 

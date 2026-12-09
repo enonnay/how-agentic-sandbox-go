@@ -75,6 +75,13 @@ go build -o bin/migrate-agent ./cmd/migrate-agent
 ./bin/sandboxd -data run/sandbox -listen 127.0.0.1:8090 -image go-agent-sandbox:0.1
 ```
 
+也可以用 `go install` 安装两个命令。运行 `sandboxd` 时仍需构建上面的沙盒镜像。
+
+```sh
+go install github.com/enonnay/how-agentic-sandbox-go/cmd/sandboxd@latest
+go install github.com/enonnay/how-agentic-sandbox-go/cmd/migrate-agent@latest
+```
+
 另开一个终端，跑一次固定 SQL 迁移、接续并独立验收：
 
 ```sh

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"how-agentic-sandbox-go/internal/agent"
-	"how-agentic-sandbox-go/internal/migration"
-	"how-agentic-sandbox-go/internal/server"
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/agent"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/migration"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/server"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 func alternateIsolationSource(t *testing.T, filename string) state.Source {

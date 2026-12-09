@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 //go:embed migrate.sql

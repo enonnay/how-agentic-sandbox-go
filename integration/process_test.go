@@ -26,12 +26,12 @@ import (
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/client"
 
-	"how-agentic-sandbox-go/internal/agent"
-	"how-agentic-sandbox-go/internal/daemon"
-	"how-agentic-sandbox-go/internal/dockerexec"
-	"how-agentic-sandbox-go/internal/migration"
-	"how-agentic-sandbox-go/internal/server"
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/agent"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/daemon"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/dockerexec"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/migration"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/server"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 var evidenceDir = flag.String("evidence-dir", "", "save process acceptance evidence in a fresh directory")

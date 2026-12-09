@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 type controlled struct {

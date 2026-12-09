@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 func TestDeadlineEvidence(t *testing.T) {

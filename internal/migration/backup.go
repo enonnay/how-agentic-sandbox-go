@@ -3,7 +3,7 @@ package migration
 import (
 	"errors"
 
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 	"modernc.org/sqlite"
 )
 

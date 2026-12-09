@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"how-agentic-sandbox-go/internal/agent"
-	"how-agentic-sandbox-go/internal/migration"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/agent"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/migration"
 )
 
 func fakeModel(t *testing.T, repair bool) *atomic.Int32 {

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 type task struct{ ID, Workspace, Hash, Mode, Endpoint, ResumedAt string }

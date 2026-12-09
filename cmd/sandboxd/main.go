@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"how-agentic-sandbox-go/internal/daemon"
-	"how-agentic-sandbox-go/internal/dockerexec"
-	"how-agentic-sandbox-go/internal/server"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/daemon"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/dockerexec"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/server"
 )
 
 func main() {

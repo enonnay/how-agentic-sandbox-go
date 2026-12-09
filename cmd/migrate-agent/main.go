@@ -11,8 +11,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"how-agentic-sandbox-go/internal/agent"
-	"how-agentic-sandbox-go/internal/state"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/agent"
+	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 func main() {
