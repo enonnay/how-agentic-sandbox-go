@@ -1,5 +1,8 @@
 # how-agentic-sandbox-go
 
+[![CI](https://github.com/enonnay/how-agentic-sandbox-go/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/enonnay/how-agentic-sandbox-go/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 一个基于 Go + Docker 的轻量 Agent 执行沙盒，聚焦**命令持久化、断线后结果接续、同请求幂等与未知结果交接**，并附带一个可离线复现的 SQLite 迁移 Agent 示例。
 
 在阅读 Datawhale [How-Agentic 第 10 章（实验 10-2）](https://github.com/datawhalechina/how-agentic/blob/main/code/chapter10/10-2_durable_execution/README.md) 时，原版工作台通过同步 `docker exec` 执行命令，因此把“客户端断线”和“执行服务崩溃”揉在了同一个进程边界里。这个仓库把执行面单独拆成了常驻的 Go 服务 `sandboxd`，用同一个 SQLite 迁移任务分别观察两种中断：
