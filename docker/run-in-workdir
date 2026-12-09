@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+requested=$1
+shift
+cd "/workspace/$requested"
+case "$(pwd -P)" in
+    /workspace|/workspace/*) exec "$@";;
+    *) printf '%s\n' 'workdir resolves outside workspace' >&2; exit 2;;
+esac

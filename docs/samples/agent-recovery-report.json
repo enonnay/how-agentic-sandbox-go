@@ -1,0 +1,33 @@
+{
+  "task_id": "migration",
+  "mode": "fixed",
+  "execution": {
+    "workspace_id": "552dce24abaa22623d95083ddfe60c65",
+    "request_id": "861249863cb340130c847a0be151be0e3233250e00f97cc347e7fd2e1356974e",
+    "status": "succeeded",
+    "payload_sha256": "0aad7b98b404d22f40429f851549ea25b2593bbad11bb9920a5f85ca7e1890b1",
+    "stdin_sha256": "e50ab55dfcf671d74a5ee7aa995b5c240028a69a81f105f74e5a3e4d266966f8",
+    "accepted_at": "2026-12-09T04:55:23.1047565Z",
+    "claimed_at": "2026-12-09T04:55:23.1059966Z",
+    "exec_id": "c0051c5233cde9f5c339b3a462dd050a",
+    "started_at": "2026-12-09T04:55:23.144378Z",
+    "finished_at": "2026-12-09T04:55:23.1655869Z",
+    "exit_code": 0,
+    "stdout": "PRAGMA foreign_keys = ON;\r\nBEGIN IMMEDIATE;\r\nCREATE TABLE statuses (\r\n    id INTEGER PRIMARY KEY,\r\n    code TEXT NOT NULL UNIQUE CHECK (code \u003c\u003e '')\r\n);\r\nINSERT INTO statuses(code)\r\nSELECT DISTINCT replace(lower(trim(status_text, ' ')), '-', '_')\r\nFROM tasks ORDER BY 1;\r\nCREATE TABLE tasks_v2 (\r\n    id INTEGER PRIMARY KEY,\r\n    title TEXT NOT NULL,\r\n    status_id INTEGER NOT NULL REFERENCES statuses(id),\r\n    created_at TEXT NOT NULL\r\n);\r\nINSERT INTO tasks_v2(id, title, status_id, created_at)\r\nSELECT tasks.id, title, statuses.id, created_at\r\nFROM tasks JOIN statuses\r\nON statuses.code = replace(lower(trim(tasks.status_text, ' ')), '-', '_');\r\nDROP TABLE tasks;\r\nALTER TABLE tasks_v2 RENAME TO tasks;\r\nPRAGMA user_version = 2;\r\nCOMMIT;\r\n",
+    "stderr": "",
+    "stdout_truncated": false,
+    "stderr_truncated": false,
+    "output_complete": true
+  },
+  "agent_resumed_at": "2026-12-09T04:55:23.2739597Z",
+  "verified_at": "2026-12-09T04:55:23.3102146Z",
+  "start_observation_to_terminal_commit_ms": 21,
+  "verification": {
+    "passed": true,
+    "rows": 10,
+    "states": 4,
+    "source_sha256": "427bc9bcb2c0c46ecfb9438073ba0b5cba93bb240a1af71167ce5483b54da13e",
+    "database_sha256": "66cfee12b19a9c9d8813ffca5c2a1fc8460646e5667ac68dda29b11e1cded7a4",
+    "sql_sha256": "e50ab55dfcf671d74a5ee7aa995b5c240028a69a81f105f74e5a3e4d266966f8"
+  }
+}

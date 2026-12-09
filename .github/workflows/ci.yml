@@ -1,0 +1,29 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Toolchain versions
+        run: |
+          go version
+          sqlite3 --version
+          docker version
+      - name: Vet
+        run: go vet ./...
+      - name: Race tests
+        run: go test -race ./... -count=1
+      - name: Build sandbox image
+        run: docker build -t go-agent-sandbox:0.1 .
+      - name: Docker integration
+        run: go test ./integration -run '^(TestFixedNormalMigration|TestFaultWindows|TestDockerIsolationAndBackup)$' -count=1 -v -args -docker

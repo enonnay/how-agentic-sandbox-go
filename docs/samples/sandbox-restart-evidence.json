@@ -1,0 +1,25 @@
+{
+  "count": 1,
+  "dispatch_layer": "parent observed SQLite CLI process starts",
+  "fault_window": "before_terminal_commit",
+  "observation": {
+    "workspace_id": "e3fecb7f00678771ac6c35f9ef6c25cc",
+    "request_id": "861249863cb340130c847a0be151be0e3233250e00f97cc347e7fd2e1356974e",
+    "status": "interrupted_unknown",
+    "payload_sha256": "0aad7b98b404d22f40429f851549ea25b2593bbad11bb9920a5f85ca7e1890b1",
+    "stdin_sha256": "e50ab55dfcf671d74a5ee7aa995b5c240028a69a81f105f74e5a3e4d266966f8",
+    "accepted_at": "2026-12-09T04:55:24.0044635Z",
+    "claimed_at": "2026-12-09T04:55:24.0048026Z",
+    "exec_id": "68c4d5876d8f4508108ebe086c5c8186",
+    "started_at": "2026-12-09T04:55:24.0436156Z",
+    "finished_at": "2026-12-09T04:55:24.1462846Z",
+    "exit_code": null,
+    "stdout": "",
+    "stderr": "",
+    "stdout_truncated": false,
+    "stderr_truncated": false,
+    "output_complete": false,
+    "stage": "restart",
+    "detail": "service restarted without a durable terminal result"
+  }
+}

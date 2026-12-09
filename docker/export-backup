@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+[ "$#" -eq 1 ]
+case "$1" in ""|*[!a-zA-Z0-9_-]*) exit 2;; esac
+dir="/workspace/attempts/$1"
+[ ! -L /workspace/attempts ] && [ ! -L "$dir" ]
+db="$dir/candidate.db"
+copy() {
+    [ -f "$1" ] && [ ! -L "$1" ]
+    [ "$(wc -c < "$1")" -le 33554432 ]
+    cp "$1" "$2"
+}
+copy "$db" /tmp/candidate.db
+for suffix in -wal -journal; do
+    if [ -e "$db$suffix" ] || [ -L "$db$suffix" ]; then
+        copy "$db$suffix" "/tmp/candidate.db$suffix"
+    fi
+done
+sqlite3 -batch -bail -init /dev/null /tmp/candidate.db '.backup /tmp/export.db'
+sqlite3 -batch -bail -init /dev/null /tmp/export.db 'PRAGMA journal_mode=DELETE;' >/dev/null
+[ "$(wc -c </tmp/export.db)" -le 33554432 ]
+cat /tmp/export.db
