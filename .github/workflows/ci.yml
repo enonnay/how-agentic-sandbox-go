@@ -26,4 +26,14 @@ jobs:
       - name: Build sandbox image
         run: docker build -t go-agent-sandbox:0.1 .
       - name: Docker integration
-        run: go test ./integration -run '^(TestFixedNormalMigration|TestFaultWindows|TestDockerIsolationAndBackup)$' -count=1 -v -args -docker
+        run: go test ./integration -run '^(TestFixedNormalMigration|TestFaultWindows|TestDockerIsolationAndBackup|TestSchedulingComparison|TestBudgetHandoff|TestFailedModelAttemptConsumesBudget)$' -count=1 -v -args -docker -evidence-dir "$RUNNER_TEMP/chapter10"
+      - name: Upload experiment reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: chapter10-reports
+          path: |
+            ${{ runner.temp }}/chapter10/**/comparison.json
+            ${{ runner.temp }}/chapter10/**/evidence.json
+            ${{ runner.temp }}/chapter10/**/report.json
+            ${{ runner.temp }}/chapter10/**/handoff.json
+          if-no-files-found: error

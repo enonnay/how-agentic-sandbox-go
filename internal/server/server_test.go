@@ -72,7 +72,7 @@ func TestHTTPDurableAccept(t *testing.T) {
 	}
 	defer db.Close()
 	b := &controlled{started: make(chan state.Input, 3), release: make(chan struct{})}
-	s := New(db, b)
+	s := New(db, b, Limits{Slots: DefaultSlots, MaxQueued: DefaultMaxQueued})
 	accepted := make(chan int, 1)
 	routes := s.Routes()
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +220,7 @@ func TestRecoveryQueuedAndUnknown(t *testing.T) {
 	if err := input.Normalize(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Accept(t.Context(), w1.ID, "taken", input); err != nil {
+	if _, err := db.Accept(t.Context(), w1.ID, "taken", input, DefaultMaxQueued); err != nil {
 		t.Fatal(err)
 	}
 	claimed, _, err := db.Claim()
@@ -230,10 +230,10 @@ func TestRecoveryQueuedAndUnknown(t *testing.T) {
 	if err := db.MarkExec(&claimed, "started-before-crash"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Accept(t.Context(), w1.ID, "paused", input); err != nil {
+	if _, err := db.Accept(t.Context(), w1.ID, "paused", input, DefaultMaxQueued); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Accept(t.Context(), w2.ID, "ready", input); err != nil {
+	if _, err := db.Accept(t.Context(), w2.ID, "ready", input, DefaultMaxQueued); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -247,7 +247,7 @@ func TestRecoveryQueuedAndUnknown(t *testing.T) {
 	}
 	b := &controlled{started: make(chan state.Input, 3), release: make(chan struct{})}
 	close(b.release)
-	s := New(db, b)
+	s := New(db, b, Limits{Slots: DefaultSlots, MaxQueued: DefaultMaxQueued})
 	h := httptest.NewServer(s.Routes())
 	defer h.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

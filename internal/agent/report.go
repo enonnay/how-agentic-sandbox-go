@@ -8,20 +8,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/enonnay/how-agentic-sandbox-go/internal/migration"
 	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
 type Report struct {
-	Task           string                 `json:"task_id"`
-	Mode           string                 `json:"mode"`
-	Execution      state.Result           `json:"execution"`
-	AgentResumedAt string                 `json:"agent_resumed_at,omitempty"`
-	VerifiedAt     string                 `json:"verified_at"`
-	ToTerminalMS   *int64                 `json:"start_observation_to_terminal_commit_ms"`
-	Verification   migration.Verification `json:"verification"`
+	Task           string       `json:"task_id"`
+	Mode           string       `json:"mode"`
+	Execution      state.Result `json:"execution"`
+	AgentResumedAt string       `json:"agent_resumed_at,omitempty"`
+	VerifiedAt     string       `json:"verified_at"`
+	ToTerminalMS   *int64       `json:"start_observation_to_terminal_commit_ms"`
+	state.Timing
+	Verification migration.Verification `json:"verification"`
 }
 
 func (a *runner) sealSQL(p pending) (string, error) {
@@ -71,39 +71,6 @@ func jsonFile(path string, v any) error {
 	return atomicWrite(path, append(b, '\n'))
 }
 
-func (a *runner) handoff(p pending, r state.Result, sqlPath, reason string) (string, error) {
-	dir := a.dir
-	rel, _ := filepath.Rel(dir, sqlPath)
-	result := struct {
-		Task         string            `json:"task_id"`
-		Reason       string            `json:"reason"`
-		Workspace    string            `json:"workspace_id"`
-		Request      string            `json:"request_id"`
-		LastKnown    state.Result      `json:"last_known"`
-		Evidence     map[string]string `json:"evidence"`
-		Verification string            `json:"verification"`
-		ElapsedMS    *int64            `json:"execution_ms"`
-		GeneratedAt  string            `json:"generated_at"`
-	}{
-		Task: a.task.ID, Reason: reason, Workspace: p.Workspace, Request: p.Request,
-		LastKnown: r, Verification: "not_performed", GeneratedAt: state.Now(),
-		Evidence: map[string]string{filepath.ToSlash(rel): "sealed SHA-256 " + state.Digest(p.Input.Stdin),
-			"workspace:/attempts/" + p.Request + "/candidate.db": "unverified; may be absent or changing"},
-	}
-	if r.Status == "" {
-		result.LastKnown.Status = "unobserved"
-	}
-	source, err := os.ReadFile(filepath.Join(dir, "source.db"))
-	if err == nil && state.Digest(source) == a.task.Hash {
-		result.Evidence["source.db"] = "sealed SHA-256 " + a.task.Hash
-	}
-	file := filepath.Join(dir, "handoff.json")
-	if err := jsonFile(file, result); err != nil {
-		return "", err
-	}
-	return file, nil
-}
-
 func (a *runner) publish(ctx context.Context, r state.Result) (string, migration.Verification, error) {
 	var v migration.Verification
 	final := filepath.Join(a.dir, "delivery")
@@ -123,37 +90,42 @@ func (a *runner) publish(ctx context.Context, r state.Result) (string, migration
 	} else if !os.IsNotExist(err) {
 		return "", v, err
 	}
-	data, err := a.client.Backup(ctx, r.WorkspaceID, r.RequestID)
+	draft, err := a.sealDraft(ctx, r)
 	if err != nil {
 		return "", v, err
 	}
-	actualSQL, err := os.ReadFile(filepath.Join(a.dir, "attempts", r.RequestID, "migrate.sql"))
-	if err != nil {
-		return "", v, err
+	source := filepath.Join(a.dir, "source.db")
+	v, verifyErr := migration.Verify(source, filepath.Join(draft, "migrated.db"), filepath.Join(draft, "migrate.sql"), a.task.Hash, r.StdinHash)
+	check := artifactCheck{Verification: v, CheckedAt: state.Now()}
+	if verifyErr != nil {
+		check.Detail = verifyErr.Error()
+	}
+	if v.DatabaseHash != "" && v.SQLHash != "" {
+		if err := jsonFile(filepath.Join(draft, "check.json"), check); err != nil {
+			return "", v, err
+		}
+	}
+	if verifyErr != nil {
+		return "", v, verifyErr
 	}
 	stage, err := os.MkdirTemp(a.dir, ".delivery-")
 	if err != nil {
 		return "", v, err
 	}
 	defer os.RemoveAll(stage)
-	source, target, sqlPath := filepath.Join(a.dir, "source.db"), filepath.Join(stage, "migrated.db"), filepath.Join(stage, "migrate.sql")
-	if err := atomicWrite(target, data); err != nil {
-		return "", v, err
+	target, sqlPath := filepath.Join(stage, "migrated.db"), filepath.Join(stage, "migrate.sql")
+	for _, f := range snapshotFiles {
+		data, err := readArtifact(filepath.Join(draft, f.name), f.limit)
+		if err != nil {
+			return "", v, err
+		}
+		if err := atomicWrite(filepath.Join(stage, f.name), data); err != nil {
+			return "", v, err
+		}
 	}
-	if err := atomicWrite(sqlPath, actualSQL); err != nil {
-		return "", v, err
-	}
-	v, err = migration.Verify(source, target, sqlPath, a.task.Hash, r.StdinHash)
-	if err != nil {
-		return "", v, err
-	}
-	report := Report{Task: a.task.ID, Mode: a.task.Mode, Execution: r, AgentResumedAt: a.task.ResumedAt, VerifiedAt: state.Now(), Verification: v}
-	start, err1 := time.Parse(time.RFC3339Nano, r.StartedAt)
-	end, err2 := time.Parse(time.RFC3339Nano, r.FinishedAt)
-	if err1 == nil && err2 == nil && !end.Before(start) {
-		ms := end.Sub(start).Milliseconds()
-		report.ToTerminalMS = &ms
-	}
+	timing := r.Timing()
+	report := Report{Task: a.task.ID, Mode: a.task.Mode, Execution: r, AgentResumedAt: a.task.ResumedAt, VerifiedAt: check.CheckedAt,
+		Verification: v, Timing: timing, ToTerminalMS: timing.ExecToCommitMS}
 	if err := jsonFile(filepath.Join(stage, "report.json"), report); err != nil {
 		return "", v, err
 	}
@@ -192,7 +164,7 @@ func (a *runner) checkPublished() (string, error) {
 		return "", fmt.Errorf("delivery report identity mismatch")
 	}
 	if err := migration.CheckDigests(filepath.Join(a.dir, "source.db"), filepath.Join(dir, "migrated.db"), filepath.Join(dir, "migrate.sql"), r.Verification); err != nil {
-		return "", err
+		return "", errors.Join(staleDelivery, err)
 	}
 	return file, nil
 }

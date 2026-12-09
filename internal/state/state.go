@@ -35,6 +35,7 @@ const (
 )
 
 var (
+	ErrQueueFull     = errors.New("execution queue is full")
 	ErrMissing       = errors.New("record not found")
 	ErrConflict      = errors.New("request ID already used with different input")
 	ErrBusy          = errors.New("workspace has an active, paused or pending operation")
@@ -125,6 +126,30 @@ type Result struct {
 }
 
 func (r Result) Terminal() bool { return r.Status != Queued && r.Status != Dispatching }
+
+type Timing struct {
+	QueueWaitMS    *int64 `json:"queue_wait_ms"`
+	SetupMS        *int64 `json:"setup_ms"`
+	ExecToCommitMS *int64 `json:"exec_to_commit_ms"`
+}
+
+func (r Result) Timing() Timing {
+	t := Timing{QueueWaitMS: ElapsedMS(r.AcceptedAt, r.ClaimedAt), SetupMS: ElapsedMS(r.ClaimedAt, r.StartedAt)}
+	if r.Terminal() && r.Status != Unknown {
+		t.ExecToCommitMS = ElapsedMS(r.StartedAt, r.FinishedAt)
+	}
+	return t
+}
+
+func ElapsedMS(start, end string) *int64 {
+	from, err1 := time.Parse(time.RFC3339Nano, start)
+	to, err2 := time.Parse(time.RFC3339Nano, end)
+	if err1 != nil || err2 != nil || to.Before(from) {
+		return nil
+	}
+	ms := to.Sub(from).Milliseconds()
+	return &ms
+}
 
 func Lock(dir, name string) (*flock.Flock, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -227,7 +252,7 @@ func (s *Store) GetInput(ctx context.Context, ws, id string) (Result, Input, err
 	return scan(s.db.QueryRowContext(ctx, "SELECT "+columns+" FROM executions WHERE workspace=? AND request=?", ws, id))
 }
 
-func (s *Store) Accept(ctx context.Context, ws, id string, input Input) (Result, error) {
+func (s *Store) Accept(ctx context.Context, ws, id string, input Input, maxQueued int) (Result, error) {
 	var zero Result
 	frozen, err := json.Marshal(input)
 	if err != nil {
@@ -266,6 +291,16 @@ func (s *Store) Accept(ctx context.Context, ws, id string, input Input) (Result,
 	}
 	if paused {
 		return zero, ErrBusy
+	}
+	var waiting int
+	if err := tx.QueryRowContext(ctx, `
+ SELECT count(*) FROM executions e WHERE e.status='queued'
+ AND NOT EXISTS (SELECT 1 FROM executions u WHERE u.workspace=e.workspace AND u.status='interrupted_unknown')
+`).Scan(&waiting); err != nil {
+		return zero, err
+	}
+	if waiting >= maxQueued {
+		return zero, ErrQueueFull
 	}
 	r = Result{WorkspaceID: ws, RequestID: id, Status: Queued, PayloadHash: payloadHash, StdinHash: Digest(input.Stdin), AcceptedAt: Now()}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO executions(workspace,request,payload_hash,stdin_hash,input,status,accepted) VALUES(?,?,?,?,?,?,?)`, ws, id, r.PayloadHash, r.StdinHash, frozen, r.Status, r.AcceptedAt); err != nil {

@@ -16,9 +16,13 @@ type Options struct {
 	Backend      func() (server.Backend, func(), error)
 	Ready        func(net.Addr)
 	BeforeFinish func(state.Result)
+	Limits       server.Limits
 }
 
 func Serve(ctx context.Context, o Options) error {
+	if !o.Limits.Valid() {
+		return errors.New("slots must be 1..16 and max-queued must be positive")
+	}
 	lock, err := state.Lock(o.Dir, "sandboxd.lock")
 	if err != nil {
 		return err
@@ -42,7 +46,7 @@ func Serve(ctx context.Context, o Options) error {
 		return err
 	}
 	defer ln.Close()
-	svc := server.New(db, backend)
+	svc := server.New(db, backend, o.Limits)
 	svc.BeforeFinish = o.BeforeFinish
 	httpd := &http.Server{Handler: svc.Routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	workers, cancel := context.WithCancel(ctx)

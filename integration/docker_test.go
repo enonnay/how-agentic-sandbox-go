@@ -12,7 +12,6 @@ import (
 
 	"github.com/enonnay/how-agentic-sandbox-go/internal/agent"
 	"github.com/enonnay/how-agentic-sandbox-go/internal/migration"
-	"github.com/enonnay/how-agentic-sandbox-go/internal/server"
 	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
@@ -73,28 +72,33 @@ func TestDockerIsolationAndBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := c.Create(ctx, alternateIsolationSource(t, filepath.Join(dir, "other.db")))
+	otherPath := filepath.Join(dir, "other.db")
+	two, err := c.Create(ctx, alternateIsolationSource(t, otherPath))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range []struct {
-		w     state.Workspace
-		title string
+		w      state.Workspace
+		title  string
+		marker string
 	}{
-		{one, "Synthetic task 01"}, {two, "Other fixture"},
+		{one, "Synthetic task 01", "weekday"}, {two, "Other fixture", "weekend"},
 	} {
 		since := time.Now().Add(-time.Second)
 		arg := `set -eu
 test "$(id -u)" = 10001
-test ! -e marker
-printf '%s' own > marker
+test ! -e "$1"
+printf '%s' "$1" > "$1"
 awk '$5 == "/source" && $6 ~ /^ro(,|$)/ { found=1 } END { exit !found }' /proc/self/mountinfo
 if touch /source/write-test 2>/dev/null; then exit 91; fi
+test "$(ls /sys/class/net)" = lo
+awk 'NR > 1 { exit 1 }' /proc/net/route
+if test -r /proc/net/ipv6_route; then awk '$10 != "lo" { exit 1 }' /proc/net/ipv6_route; fi
 sqlite3 -readonly /source/source.db "SELECT title FROM tasks WHERE id=1"
 sha256sum /source/source.db
 printf '%s\n' stderr-marker >&2
 `
-		input := state.Input{Argv: []string{"/bin/sh", "-c", arg}}
+		input := state.Input{Argv: []string{"/bin/sh", "-c", arg, "isolation", item.marker}}
 		if err := input.Normalize(); err != nil {
 			t.Fatal(err)
 		}
@@ -111,35 +115,34 @@ printf '%s\n' stderr-marker >&2
 			t.Fatalf("Docker starts: %d", count)
 		}
 	}
-	if _, err := c.Backup(ctx, two.ID, "foreign-request"); err == nil {
-		t.Fatal("cross-workspace lookup found an attempt")
-	}
-	id := "migration-verify"
-	input := state.Input{Argv: []string{server.MigrationCommand, id}, Stdin: []byte(migration.FixedSQL)}
-	if err := input.Normalize(); err != nil {
-		t.Fatal(err)
-	}
-	r, err := c.Resolve(ctx, one.ID, id, input)
-	if err != nil || r.Status != state.Succeeded {
-		t.Fatalf("%+v %v", r, err)
-	}
-	if _, err := c.Backup(ctx, two.ID, id); err == nil {
-		t.Fatal("cross-workspace backup succeeded")
-	}
-	backup, err := c.Backup(ctx, one.ID, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	target, sqlPath := filepath.Join(dir, "migrated.db"), filepath.Join(dir, "migrate.sql")
-	if err := os.WriteFile(target, backup, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(sqlPath, input.Stdin, 0600); err != nil {
-		t.Fatal(err)
-	}
-	result, err := migration.Verify(sourcePath, target, sqlPath, src.SHA256, state.Digest(input.Stdin))
-	if err != nil || !result.Passed {
-		t.Fatalf("%+v %v", result, err)
+	for _, item := range []struct {
+		ws, peer           state.Workspace
+		own, other, source string
+	}{
+		{one, two, "weekday", "weekend", sourcePath},
+		{two, one, "weekend", "weekday", otherPath},
+	} {
+		check := state.Input{Argv: []string{"/bin/sh", "-ec", `test "$(cat "$1")" = "$1"; test ! -e "$2"`, "markers", item.own, item.other}}
+		if err := check.Normalize(); err != nil {
+			t.Fatal(err)
+		}
+		r, err := c.Resolve(ctx, item.ws.ID, "check-markers", check)
+		if err != nil || r.Status != state.Succeeded {
+			t.Fatalf("marker isolation: %+v %v", r, err)
+		}
+		id := "migration-" + item.own
+		input := migrationInput(t, id)
+		r, err = c.Resolve(ctx, item.ws.ID, id, input)
+		if err != nil || r.Status != state.Succeeded {
+			t.Fatalf("migration: %+v %v", r, err)
+		}
+		if _, err := c.Backup(ctx, item.peer.ID, id); err == nil {
+			t.Fatal("cross-workspace backup succeeded")
+		}
+		result, err := verifySnapshot(ctx, c, r, item.source, filepath.Join(dir, item.own), input.Stdin, item.ws.SourceHash)
+		if err != nil || !result.Passed || result.Rows != 10 {
+			t.Fatalf("verification: %+v %v", result, err)
+		}
 	}
 	for _, ws := range []state.Workspace{one, two} {
 		req, err := http.NewRequestWithContext(ctx, "DELETE", endpoint+"/v1/workspaces/"+ws.ID, nil)

@@ -21,6 +21,8 @@ var ErrHandoff = errors.New("migration paused; handoff generated")
 type Options struct {
 	Root, ID, Endpoint, Mode string
 	Resume                   bool
+	MaxCalls                 int
+	Deadline                 time.Duration
 	BeforeConsume            func(state.Result)
 }
 
@@ -30,6 +32,7 @@ type runner struct {
 	db      *sql.DB
 	task    task
 	client  *Client
+	budget  budget
 }
 
 func Run(ctx context.Context, o Options) (string, error) {
@@ -57,6 +60,10 @@ func Run(ctx context.Context, o Options) (string, error) {
 	}
 	a := runner{options: o, dir: dir, db: db}
 	if err := a.load(ctx); err != nil {
+		return "", err
+	}
+	a.budget, err = readBudget(db, o.ID)
+	if err != nil {
 		return "", err
 	}
 	return a.loop(ctx)
@@ -89,6 +96,18 @@ func (a *runner) load(ctx context.Context) error {
 	if o.Mode != "fixed" && o.Mode != "scripted" && o.Mode != "model" {
 		return errors.New("mode must be fixed, scripted or model")
 	}
+	maxCalls := o.MaxCalls
+	if maxCalls == 0 {
+		maxCalls = DefaultMaxCalls
+	}
+	duration := o.Deadline
+	if duration == 0 {
+		duration = DefaultDeadline
+	}
+	if maxCalls < 1 || duration < time.Millisecond {
+		return errors.New("max calls and deadline must be positive")
+	}
+	deadline := time.Now().Add(duration).UTC()
 	if o.Mode == "model" {
 		if _, _, _, err := modelConfig(); err != nil {
 			return err
@@ -119,6 +138,9 @@ func (a *runner) load(ctx context.Context) error {
 	if _, err := tx.Exec("INSERT INTO task(id,workspace,source_hash,mode,endpoint) VALUES(?,?,?,?,?)", o.ID, ws.ID, hash, o.Mode, o.Endpoint); err != nil {
 		return err
 	}
+	if _, err := tx.Exec("INSERT INTO budget(task_id,max_calls,deadline_at) VALUES(?,?,?)", o.ID, maxCalls, deadline.UnixMilli()); err != nil {
+		return err
+	}
 	body, _ := json.Marshal(Message{Role: "system", Content: ptr(systemPrompt)})
 	if _, err := tx.Exec("INSERT INTO messages(body) VALUES(?)", body); err != nil {
 		return err
@@ -139,7 +161,11 @@ func (a *runner) loop(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if published {
-		return a.checkPublished()
+		path, err := a.checkPublished()
+		if errors.Is(err, staleDelivery) {
+			return a.stop(ctx, staleDelivery, err.Error(), nil, state.Result{})
+		}
+		return path, err
 	}
 	next := fixedNext(a.task.Mode)
 	if a.task.Mode == "model" {
@@ -173,14 +199,38 @@ func (a *runner) loop(ctx context.Context) (string, error) {
 				rounds++
 			}
 		}
-		if rounds >= 8 {
-			return "", errors.New("eight assistant turns exhausted without verified delivery")
+		if err := a.budget.checkDeadline(time.Now()); err != nil {
+			return a.stop(ctx, deadlineExceeded, "task deadline reached", nil, state.Result{})
+		}
+		if a.task.Mode == "model" {
+			if !a.budget.Legacy && a.budget.CallsUsed < a.budget.MaxCalls {
+				if _, _, _, err := modelConfig(); err != nil {
+					return "", err
+				}
+			}
+			if err := reserveModel(ctx, a.db, a.task.ID, time.Now()); err != nil {
+				var reason stopReason
+				if errors.As(err, &reason) {
+					return a.stop(ctx, reason, err.Error(), nil, state.Result{})
+				}
+				return "", err
+			}
+			a.budget.CallsUsed++
+			if a.budget.checkDeadline(time.Now()) != nil {
+				return a.stop(ctx, deadlineExceeded, "deadline reached after reserving model attempt", nil, state.Result{})
+			}
 		}
 		m, err := next(ctx, messages)
-		if err != nil {
-			return "", err
+		if err == nil {
+			err = checkMessage(m)
 		}
-		if err := checkMessage(m); err != nil {
+		if err != nil {
+			if a.budget.checkDeadline(time.Now()) != nil {
+				return a.stop(ctx, deadlineExceeded, err.Error(), nil, state.Result{})
+			}
+			if a.task.Mode == "model" && a.budget.CallsUsed >= a.budget.MaxCalls {
+				return a.stop(ctx, budgetExhausted, err.Error(), nil, state.Result{})
+			}
 			return "", err
 		}
 		body, err := json.Marshal(m)
@@ -223,6 +273,27 @@ func (a *runner) tools(ctx context.Context, seq int, m Message) (string, error) 
 		}
 		if done {
 			continue
+		}
+		p, pendingErr := readPending(a.db)
+		if pendingErr != nil && !errors.Is(pendingErr, sql.ErrNoRows) {
+			return "", pendingErr
+		}
+		if pendingErr == nil && (p.Seq != seq || p.Index != n || c.Function.Name != "apply_sql") {
+			return "", errors.New("pending tool does not match assistant message")
+		}
+		if errors.Is(pendingErr, sql.ErrNoRows) {
+			// A committed delivery can be recovered locally after a crash
+			// between publishing its files and committing the tool result.
+			_, deliveryErr := os.Stat(filepath.Join(a.dir, "delivery", "report.json"))
+			recoverDelivery := c.Function.Name == "verify_delivery" && deliveryErr == nil
+			if !recoverDelivery {
+				if a.task.Mode == "model" && a.budget.Legacy {
+					return a.stop(ctx, legacyBudget, "old model task has no recorded request budget or deadline", nil, state.Result{})
+				}
+				if err := a.budget.checkDeadline(time.Now()); err != nil {
+					return a.stop(ctx, deadlineExceeded, "deadline reached before next tool", nil, state.Result{})
+				}
+			}
 		}
 		result, delivery, data, err := a.tool(ctx, seq, n, c)
 		if err != nil {
@@ -294,20 +365,29 @@ func (a *runner) tool(ctx context.Context, seq, index int, c Call) (*state.Resul
 		if p.Seq != seq || p.Index != index || p.Workspace != a.task.Workspace {
 			return nil, "", nil, errors.New("pending tool does not match assistant message")
 		}
-		sqlPath, err := a.sealSQL(p)
+		_, err = a.sealSQL(p)
 		if err != nil {
 			return nil, "", nil, err
 		}
 		wait, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		defer cancel()
-		r, err := a.client.Resolve(wait, p.Workspace, p.Request, p.Input)
-		if err != nil || r.Status == state.Unknown {
-			reason := r.Detail
-			if err != nil {
-				reason = err.Error()
+		r, err := a.client.resolve(wait, p.Workspace, p.Request, p.Input, func() error {
+			if a.task.Mode == "model" && a.budget.Legacy {
+				return legacyBudget
 			}
-			path, handErr := a.handoff(p, r, sqlPath, reason)
-			return nil, path, nil, errors.Join(ErrHandoff, handErr)
+			return a.budget.checkDeadline(time.Now())
+		})
+		if err != nil || r.Status == state.Unknown {
+			reason, detail := unknownExecution, r.Detail
+			if err != nil {
+				reason, detail = unobservedExecution, err.Error()
+				var blocked stopReason
+				if errors.As(err, &blocked) {
+					reason = blocked
+				}
+			}
+			path, handErr := a.stop(ctx, reason, detail, &p, r)
+			return nil, path, nil, handErr
 		}
 		if a.options.BeforeConsume != nil {
 			a.options.BeforeConsume(r)
@@ -334,6 +414,10 @@ func (a *runner) tool(ctx context.Context, seq, index int, c Call) (*state.Resul
 		}
 		path, v, err := a.publish(ctx, r)
 		if err != nil {
+			if errors.Is(err, staleDelivery) {
+				path, stopErr := a.stop(ctx, staleDelivery, err.Error(), nil, r)
+				return nil, path, nil, stopErr
+			}
 			if _, statErr := os.Stat(filepath.Join(a.dir, "delivery")); statErr == nil {
 				return nil, "", nil, err
 			}

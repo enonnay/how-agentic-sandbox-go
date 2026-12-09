@@ -14,6 +14,16 @@ import (
 )
 
 const MigrationCommand = "/usr/local/bin/apply-migration"
+const DefaultSlots = 4
+const DefaultMaxQueued = 16
+
+type Limits struct {
+	Slots, MaxQueued int
+}
+
+func (l Limits) Valid() bool {
+	return l.Slots >= 1 && l.Slots <= 16 && l.MaxQueued >= 1
+}
 
 type Backend interface {
 	Create(context.Context, state.Workspace, []byte) error
@@ -27,12 +37,13 @@ type Service struct {
 	Store        *state.Store
 	Backend      Backend
 	BeforeFinish func(state.Result)
+	limits       Limits
 	control      sync.Mutex
 	wake         chan struct{}
 }
 
-func New(db *state.Store, backend Backend) *Service {
-	return &Service{Store: db, Backend: backend, wake: make(chan struct{}, 1)}
+func New(db *state.Store, backend Backend, limits Limits) *Service {
+	return &Service{Store: db, Backend: backend, limits: limits, wake: make(chan struct{}, 1)}
 }
 
 func (s *Service) notify() {
@@ -48,7 +59,7 @@ func (s *Service) Work(ctx context.Context) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	// Reserve capacity before claiming a job.
-	slots := make(chan struct{}, 4)
+	slots := make(chan struct{}, s.limits.Slots)
 	for {
 		select {
 		case <-ctx.Done():
@@ -112,6 +123,8 @@ func fail(w http.ResponseWriter, err error) {
 		status = 404
 	case errors.Is(err, state.ErrBusy), errors.Is(err, state.ErrConflict):
 		status = 409
+	case errors.Is(err, state.ErrQueueFull):
+		status = http.StatusTooManyRequests
 	}
 	writeJSON(w, status, map[string]string{"error": err.Error()})
 }
@@ -171,7 +184,7 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	result, err := s.Store.Accept(r.Context(), ws, id, i)
+	result, err := s.Store.Accept(r.Context(), ws, id, i, s.limits.MaxQueued)
 	if err != nil {
 		fail(w, err)
 		return

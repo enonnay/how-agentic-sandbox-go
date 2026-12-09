@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -107,15 +108,27 @@ func (c *Client) Submit(ctx context.Context, ws, id string, i state.Input) (stat
 }
 
 func (c *Client) Resolve(ctx context.Context, ws, id string, input state.Input) (state.Result, error) {
+	return c.resolve(ctx, ws, id, input, nil)
+}
+
+// canSubmit guards each POST independently of the context used for status lookups.
+func (c *Client) resolve(ctx context.Context, ws, id string, input state.Input, canSubmit func() error) (state.Result, error) {
 	frozen, err := json.Marshal(input)
 	if err != nil {
 		return state.Result{}, err
 	}
 	var last state.Result
+	backoff := 100 * time.Millisecond
 	for {
+		delay := 75 * time.Millisecond
 		r, err := c.Get(ctx, ws, id)
 		var remote *HTTPError
 		if errors.As(err, &remote) && remote.Code == 404 {
+			if canSubmit != nil {
+				if err := canSubmit(); err != nil {
+					return last, err
+				}
+			}
 			r, err = c.Submit(ctx, ws, id, input)
 		}
 		if err == nil {
@@ -126,13 +139,19 @@ func (c *Client) Resolve(ctx context.Context, ws, id string, input state.Input) 
 			if r.Terminal() {
 				return r, nil
 			}
-		} else if errors.As(err, &remote) && remote.Code >= 400 && remote.Code < 500 {
-			return last, err
+		} else if errors.As(err, &remote) {
+			switch {
+			case remote.Code == http.StatusTooManyRequests:
+				delay = backoff/2 + rand.N(backoff/2)
+				backoff = min(backoff*2, time.Second)
+			case remote.Code >= 400 && remote.Code < 500:
+				return last, err
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return last, errors.Join(ctx.Err(), err)
-		case <-time.After(75 * time.Millisecond):
+		case <-time.After(delay):
 		}
 	}
 }

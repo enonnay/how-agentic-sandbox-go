@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -203,8 +204,17 @@ func TestProcessHelper(t *testing.T) {
 	}
 	switch role {
 	case "service":
+		slots := server.DefaultSlots
+		if e("SLOTS") != "" {
+			var err error
+			slots, err = strconv.Atoi(e("SLOTS"))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		options := daemon.Options{
 			Dir: filepath.Join(e("DIR"), "service"), Address: e("LISTEN"),
+			Limits: server.Limits{Slots: slots, MaxQueued: server.DefaultMaxQueued},
 			Ready: func(a net.Addr) {
 				if err := os.WriteFile(e("READY"), []byte("http://"+a.String()), 0600); err != nil {
 					t.Error(err)
@@ -235,6 +245,13 @@ func TestProcessHelper(t *testing.T) {
 		}
 	case "agent":
 		options := agent.Options{Root: filepath.Join(e("DIR"), "agent"), ID: "migration", Endpoint: e("ENDPOINT"), Mode: e("MODE"), Resume: e("RESUME") != ""}
+		if e("MAX_CALLS") != "" {
+			var err error
+			options.MaxCalls, err = strconv.Atoi(e("MAX_CALLS"))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		if e("BARRIER") != "" {
 			options.BeforeConsume = func(r state.Result) {
 				if r.Status == state.Succeeded {
@@ -319,12 +336,15 @@ func (c *child) failWith(t *testing.T, message string) {
 		t.Fatal("child did not stop")
 	}
 }
-func service(t *testing.T, dir string, o *observer, listen, readyName string, fault bool) (string, *child) {
+func service(t *testing.T, dir string, o *observer, listen, readyName string, fault bool, slots ...int) (string, *child) {
 	t.Helper()
 	file := filepath.Join(dir, readyName)
 	settings := map[string]string{"READY": file, "LISTEN": listen}
 	if fault {
 		settings["BARRIER"] = "1"
+	}
+	if len(slots) != 0 {
+		settings["SLOTS"] = strconv.Itoa(slots[0])
 	}
 	c := startChild(t, "service", dir, o, settings)
 	timer := time.NewTimer(20 * time.Second)
@@ -634,7 +654,7 @@ func TestFaultWindows(t *testing.T) {
 		}
 		handoff := filepath.Join(taskDir, "handoff.json")
 		content, err := os.ReadFile(handoff)
-		if err != nil || !bytes.Contains(content, []byte(before.RequestID)) || !bytes.Contains(content, []byte("not_performed")) {
+		if err != nil || !bytes.Contains(content, []byte(before.RequestID)) || !bytes.Contains(content, []byte("not_verified")) {
 			t.Fatalf("invalid handoff: %s %v", content, err)
 		}
 		layer, count := dispatchCount(t, o, got, since)
