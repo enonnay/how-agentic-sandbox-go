@@ -114,30 +114,27 @@ curl -X DELETE http://127.0.0.1:8090/v1/workspaces/<workspace-id>
 | `agent_exit` | 确认 `sandboxd` 已保存终态、Agent 账本仍处于未决状态后终止 Agent；重启后按原 ID 查回退出码并完成验收 | [report.json](docs/samples/agent-recovery-report.json) · [evidence.json](docs/samples/agent-recovery-evidence.json) |
 | `scripted_agent_exit` | 通过本地 OpenAI 兼容假模型复验完整多轮对话与断线接续 | `demo-output/.../scripted-agent-exit/` |
 | `service_exit` | 命令处于 `dispatching` 且候选库已确认提交至版本 2 时终止 `sandboxd`；重启后返回 `interrupted_unknown`，同键沿用未知态，新键返回 `409` | [handoff.json](docs/samples/sandbox-restart-handoff.json) · [evidence.json](docs/samples/sandbox-restart-evidence.json) |
-| `TestDockerIsolationAndBackup` | 双工作区处理同名源库与同请求 ID，在真实容器内反向验证非 root、`/source` 只读卷与独立工作卷，再导出备份并验收 | `demo-output/docker/docker-isolation/` |
+| `TestDockerIsolationAndBackup` | 两个真实工作区处理同名源库，各自导出并验收。检查非 root、只读来源、独立标记和 loopback 网络 | `demo-output/docker/docker-isolation/` |
 
 每个退出场景都会输出 `evidence.json`：组件模式由父进程直接计数 SQLite CLI 启动次数；Docker 模式通过监听 Engine 的 `exec_start` 事件并比对持久化 `exec_id` 独立核对派发次数。
 
 在具备本地 Linux Docker Engine 的环境可直接运行全套容器集成测试：
 
 ```sh
-go test ./integration -run '^(TestFixedNormalMigration|TestFaultWindows|TestDockerIsolationAndBackup|TestSchedulingComparison|TestBudgetHandoff)$' -count=1 -v \
+go test ./integration -run '^(TestFixedNormalMigration|TestFaultWindows|TestDockerIsolationAndBackup|TestSchedulingComparison|TestBudgetHandoff|TestFailedModelAttemptConsumesBudget)$' -count=1 -v \
   -args -docker -evidence-dir "$PWD/demo-output/docker"
 ```
 
-仓库的 [CI 工作流](.github/workflows/ci.yml) 也会在 Ubuntu runner 上自动执行 `go vet`、`-race` 测试、镜像构建及上述 Docker 集成用例。环境实测记录见 [VERIFICATION.md](VERIFICATION.md)。
+CI 在 Ubuntu 上执行 `go vet`、竞态测试、镜像构建和上述 Docker 用例。验收记录可以直接查看配额停止和调度结果。[v0.2.0 验收记录](VERIFICATION.md#v020) · [CI Run](https://github.com/enonnay/how-agentic-sandbox-go/actions/runs/48260595111)
 
 ---
 
 ## 调度与停止后的文件
 
-启动 `sandboxd` 时可设 `-slots 1` 到 `-slots 16`，默认 4。用 `-max-queued` 限制等待中的请求数，默认 16。队列满时，新请求返回 `429`，原幂等键仍按已有记录处理。Agent 退避后沿用原键。冻结工作区的排队记录可查询，容量计算跳过这些记录。
-
-`TestSchedulingComparison` 生成 `schedule/comparison.json`。从服务受理到认领是 `queue_wait_ms`，从认领到观测到命令启动是 `setup_ms`，从启动到终态落盘是 `exec_to_commit_ms`。缺少边界的耗时为 `null`。报告单列独立验收耗时，整批耗时从第一项提交起算，工作区已提前创建。两组结果用来读时间线。
-
-新任务在创建时写入 `-max-calls`（默认 8）和 `-deadline-seconds`（默认 600）。每次模型请求先持久化预占额度，请求失败也占一次。预算耗尽禁止新模型请求。到达截止后只查询已有待确认执行，查到 `404` 时结束该次恢复。旧模型账本只能从已保存的助手消息回填可证实的调用次数，额外的模型请求需另开新任务。
-
-停止时查看 `handoff.json`。如果执行已知成功，Agent 尝试在 15 秒内为该尝试保存 `draft/<request-id>/migrated.db` 和 `migrate.sql`。通过独立验收才生成 `delivery/`。交接列出实际文件、摘要、检查状态和下一步。归档超时或失败时仍写交接，并保留已准备的 SQL。预算示例生成 `budget/agent/migration/handoff.json`。
+- **调度**：`-slots` 可设 1 到 16，默认 4。`-max-queued` 限制等待请求数，默认 16，冻结工作区的排队记录不占这个额度。队列满时，Agent 收到 `429` 后退避并沿用原键。
+- **批次报告**：`schedule/comparison.json` 记录受理到认领、认领到启动、启动到终态落盘，以及独立验收的耗时。缺少时间边界时记 `null`。工作区提前创建，整批从第一项提交开始计时。
+- **运行预算**：新任务保存 `-max-calls`（默认 8）和 `-deadline-seconds`（默认 600）。模型请求先扣额度，失败也占一次。达到截止后只查已登记的请求，遇到 `404` 就停止补发。旧模型账本回填可查的助手回复数，新增模型请求需要新任务。
+- **停止交接**：先看 `handoff.json` 里的文件摘要、检查状态和下一步。已知成功的执行最多用 15 秒归档到 `draft/<request-id>/`，通过独立验收才生成 `delivery/`。归档失败时仍写交接，并保留已经准备的 SQL。预算测试的交接位于 `budget/agent/migration/handoff.json`。
 
 ## 接入真实模型
 
@@ -169,8 +166,8 @@ Agent 向模型开放 3 个工具：`probe_source` 聚合查看源库状态，`a
 | 方法与路由 | 说明 |
 | --- | --- |
 | `POST /v1/workspaces` | 上传源库 `{"name":"source.db","data":"<base64>","sha256":"<hex>"}`，返回 `201` 和工作区 ID |
-| `POST /v1/workspaces/{ws}/executions` | 需带 `Idempotency-Key`。新提交或复用进行中记录返回 `202`，命中终态返回 `200`，同键异参返回 `409` |
-| `GET /v1/workspaces/{ws}/executions/{id}` | 按请求 ID 轮询状态与输出；未见记录返回 `404`（客户端重试仍沿用原 ID，由服务端唯一键防重） |
+| `POST /v1/workspaces/{ws}/executions` | 需带 `Idempotency-Key`。新受理或复用进行中记录返回 `202`，命中终态返回 `200`，同键异参返回 `409`，队列满时提交新键返回 `429`。已登记的同键请求优先检查复用。 |
+| `GET /v1/workspaces/{ws}/executions/{id}` | 按请求 ID 轮询状态与输出。未见记录返回 `404`。任务截止前的重试沿用原 ID。 |
 | `GET /v1/workspaces/{ws}/attempts/{id}/backup` | 仅限成功迁移尝试：停止业务容器后通过独立只读辅助容器执行 SQLite 备份并返回单文件 |
 | `POST /v1/workspaces/{ws}/stop` | 工作区空闲时停止容器并保留卷 |
 | `DELETE /v1/workspaces/{ws}` | 无活跃/排队/未知状态任务时回收该工作区的容器与卷（保留历史命令账本） |
@@ -228,4 +225,4 @@ Agent 向模型开放 3 个工具：`probe_source` 聚合查看源库状态，`a
 ## 致谢与参考
 
 - 灵感与对照基线：[Datawhale / how-agentic（第 10 章 Agent Infra）](https://github.com/datawhalechina/how-agentic)
-- 本地实测明细：[VERIFICATION.md](VERIFICATION.md)
+- 本地和 CI 实测明细：[VERIFICATION.md](VERIFICATION.md)

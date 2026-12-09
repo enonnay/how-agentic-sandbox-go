@@ -1,8 +1,39 @@
-# how-agentic-sandbox-go v0.1 验收记录
+# how-agentic-sandbox-go 验收记录
 
 日期为 2026-12-09，使用 Asia/Shanghai。报告和账本中的机器时间使用 UTC。
 
-## 工具与运行环境
+## v0.2.0
+
+[`v0.2.0`](https://github.com/enonnay/how-agentic-sandbox-go/tree/v0.2.0) 指向 `013fa35`。该提交在 Ubuntu 24.04、Go 1.26.0、Docker Engine 28.0.4 上通过 `go vet`、竞态测试、镜像构建和真实容器集成。容器镜像使用 SQLite CLI 3.55.0。以下数字来自该次 CI。[CI Run](https://github.com/enonnay/how-agentic-sandbox-go/actions/runs/48260595111)
+
+| 实验 | 测试 | 结果 |
+| --- | --- | --- |
+| 10-1 工作空间隔离 | `TestDockerIsolationAndBackup` | 两个工作区收到同名、内容不同的源库，各自通过 10 行独立验收。双向标记隔离、来源卷只读、非 root 和 loopback 网络断言均通过。 |
+| 10-2 中断恢复 | `TestFaultWindows` | Agent 退出后接回原结果并通过验收。执行服务退出后返回 `interrupted_unknown` 并生成交接。两个故障窗口均观测到一次业务容器的 `exec_start`。 |
+| 10-3 任务调度 | `TestSchedulingComparison` | 两组均通过 3 项任务验收，观测峰值分别为 1 和 2 个槽位。 |
+| 10-4 运行预算 | `TestBudgetHandoff`、`TestFailedModelAttemptConsumesBudget` | 两次模型请求用尽后保留 SQL、草稿库和交接，重启后计数与绝对截止时间一致。HTTP 失败也消耗一次额度，尚无产物时报告 `no_artifact`。 |
+
+固定 SQL 的正常交付另由 `TestFixedNormalMigration` 验证。10-2 的脚本化接续和 10-4 的预算复验使用本地 HTTP 假模型。
+
+### 调度批次
+
+| 指标 | 1 个槽位 | 2 个槽位 |
+| --- | ---: | ---: |
+| 观测到的峰值 | 1 | 2 |
+| 通过独立验收 | 3/3 | 3/3 |
+| 第 1、2、3 项排队耗时 | 0 / 27 / 53 ms | 0 / 0 / 28 ms |
+| 整批耗时（含验收） | 536 ms | 470 ms |
+
+两组使用相同的输入、提交顺序和验收规则。工作区提前创建，整批从第一项提交起计时。这组数据用于观察本次排队变化，耗时受 runner 当时负载影响。
+
+### 查阅与复验
+
+- CI 页面提供本次运行状态。登录 GitHub 后可下载该页的 `chapter10-reports`，其中有 `schedule/comparison.json`、恢复报告和 `handoff.json`。[CI Run](https://github.com/enonnay/how-agentic-sandbox-go/actions/runs/48260595111)
+- 使用 README 的真实 Docker 集成命令可重新生成整套报告。两个命令也已在仓库外通过 `go install ...@v0.2.0` 安装。[复验命令](README.md#故障复验场景)
+
+## v0.1 基线
+
+### 工具与运行环境
 
 | 项目 | 实测版本或可用性 |
 | --- | --- |
@@ -16,7 +47,7 @@
 | GitHub Actions | `ubuntu-24.04`，Go 1.26.0（linux/amd64），宿主 SQLite CLI 3.45.1，Docker Engine 28.0.4。 |
 | 真实模型 | 当前环境缺少 `SANDBOX_MODEL_BASE_URL`、`SANDBOX_MODEL_NAME`、`SANDBOX_MODEL_API_KEY`。入口预检拒绝启动，未出现供应商调用。 |
 
-## 实际运行
+### 实际运行
 
 | 命令 | 结果 |
 | --- | --- |
@@ -32,7 +63,7 @@
 
 发布前复验增加了隔离夹具的文件头检查和任务目录内的 `migrate-agent verify -task-dir .`。两项回归通过，Windows 和 WSL 全量测试也通过。用官方源码在 WSL 编译 SQLite CLI 3.55.0 后，非 root 用户在只读目录内无法打开缺少 sidecar 的 WAL 库，能够直接读取使用回滚日志的夹具。已核对构建源码摘要、CI 的 YAML 语法和文档中的样例链接。
 
-## GitHub Actions 真容器复验
+### GitHub Actions 真容器复验
 
 2026-12-09，`main` 上的提交 `92ac4eb` 在 Run #1 通过 `go vet ./...`、`go test -race ./... -count=1`、沙盒镜像构建及真实 Docker 集成测试。[构建记录](https://github.com/enonnay/how-agentic-sandbox-go/actions/runs/48241944850) · [测试日志](https://github.com/enonnay/how-agentic-sandbox-go/actions/runs/48241944850/job/148090889443)
 
@@ -44,7 +75,7 @@
 | `TestFaultWindows/service_exit` | 在迁移效果发生后、终态保存前终止服务。重启后得到 `interrupted_unknown`，生成 `handoff.json`。业务容器记录了 1 次 `exec_start`。 |
 | `TestDockerIsolationAndBackup` | 两个真实工作区通过来源卷只读、工作卷隔离、同键复用、跨工作区拒绝及备份验收检查。 |
 
-## 样例与证据
+### 样例与证据
 
 以下 JSON 样例来自 Windows 的组件复验，使用宿主 SQLite CLI。完整的数据库、账本和测试报告由复验命令在本地生成。
 
@@ -54,7 +85,7 @@
 - **真实 Docker。** Run #1 的测试日志记录了镜像构建、隔离断言和业务容器的 Engine 事件计数。[测试日志](https://github.com/enonnay/how-agentic-sandbox-go/actions/runs/48241944850/job/148090889443)
 - **真实模型。** 入口及预检已构建。实际供应商调用和真实 Docker 上的模型恢复仍待实测。
 
-## 交付检查表
+### 交付检查表
 
 | 规范项 | 状态 |
 | --- | --- |
