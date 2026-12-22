@@ -405,6 +405,36 @@ func (s *Store) Recover() error {
 	return err
 }
 
+// RecoveringWorkspaces returns each workspace that may still have a live
+// backend execution from before this service started. Callers must fence these
+// workspaces before converting dispatching records to interrupted_unknown.
+// Existing interrupted_unknown records are included so a later restart can
+// retry the best-effort stop without ever replaying the execution.
+func (s *Store) RecoveringWorkspaces() ([]Workspace, error) {
+	rows, err := s.db.Query(`
+ SELECT w.id,w.state,w.source_hash FROM workspaces w
+ WHERE EXISTS (
+  SELECT 1 FROM executions e
+  WHERE e.workspace=w.id AND e.status IN (?,?)
+ ) ORDER BY w.rowid`, Dispatching, Unknown)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var workspaces []Workspace
+	for rows.Next() {
+		var w Workspace
+		if err := rows.Scan(&w.ID, &w.State, &w.SourceHash); err != nil {
+			return nil, err
+		}
+		workspaces = append(workspaces, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return workspaces, nil
+}
+
 func (s *Store) NewWorkspace(hash string) (Workspace, error) {
 	w := Workspace{ID: NewID(), State: "creating", SourceHash: hash}
 	_, err := s.db.Exec("INSERT INTO workspaces VALUES(?,?,?)", w.ID, w.State, w.SourceHash)

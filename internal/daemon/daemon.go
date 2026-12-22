@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"time"
@@ -11,12 +12,35 @@ import (
 	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
+const startupStopTimeout = 20 * time.Second
+
 type Options struct {
 	Dir, Address string
 	Backend      func() (server.Backend, func(), error)
 	Ready        func(net.Addr)
 	BeforeFinish func(state.Result)
 	Limits       server.Limits
+}
+
+// fenceRecoveringWorkspaces asks the backend to stop every execution that was
+// in flight when the service last stopped. Stopping is deliberately
+// best-effort: an error (including a missing container) must not reopen an
+// uncertain execution. Store.Recover still converts every dispatching record
+// to interrupted_unknown, and never requeues it.
+func fenceRecoveringWorkspaces(ctx context.Context, db *state.Store, backend server.Backend) error {
+	workspaces, err := db.RecoveringWorkspaces()
+	if err != nil {
+		return err
+	}
+	for _, ws := range workspaces {
+		stopCtx, cancel := context.WithTimeout(ctx, startupStopTimeout)
+		stopErr := backend.Stop(stopCtx, ws)
+		cancel()
+		if stopErr != nil {
+			log.Printf("startup stop fence for workspace %s: %v", ws.ID, stopErr)
+		}
+	}
+	return nil
 }
 
 func Serve(ctx context.Context, o Options) error {
@@ -38,6 +62,9 @@ func Serve(ctx context.Context, o Options) error {
 		return err
 	}
 	defer closeBackend()
+	if err := fenceRecoveringWorkspaces(ctx, db, backend); err != nil {
+		return err
+	}
 	if err := db.Recover(); err != nil {
 		return err
 	}

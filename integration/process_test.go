@@ -100,7 +100,9 @@ func (b component) Create(_ context.Context, w state.Workspace, source []byte) e
 	}
 	return os.WriteFile(filepath.Join(dir, "source.db"), source, 0600)
 }
-func (b component) Stop(context.Context, state.Workspace) error { return nil }
+func (b component) Stop(_ context.Context, w state.Workspace) error {
+	return notify(b.observe, "startup_stop", state.Result{WorkspaceID: w.ID})
+}
 func (b component) Delete(_ context.Context, w state.Workspace) error {
 	return os.RemoveAll(filepath.Join(b.dir, w.ID))
 }
@@ -394,6 +396,29 @@ func waitBarrier(t *testing.T, o *observer, c *child, kind string) state.Result 
 	return state.Result{}
 }
 
+func assertStartupStopped(t *testing.T, o *observer, r state.Result) {
+	t.Helper()
+	if !*engineTests {
+		select {
+		case observed := <-o.events:
+			if observed.Kind != "startup_stop" || observed.Result.WorkspaceID != r.WorkspaceID {
+				t.Fatalf("unexpected startup stop: %+v", observed)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("startup stop fence was not observed")
+		}
+		return
+	}
+	api := engineClient(t)
+	info, err := api.ContainerInspect(t.Context(), "gas-"+r.WorkspaceID+"-exec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.State == nil || info.State.Running || info.State.Restarting {
+		t.Fatalf("business container remained active after startup fence: %+v", info.State)
+	}
+}
+
 func queryLedger(t *testing.T, dir string, pending, toolResults int) {
 	t.Helper()
 	db, err := sql.Open("sqlite", state.URI(filepath.Join(dir, "agent", "migration", "agent.db"), "mode=ro"))
@@ -628,6 +653,7 @@ func TestFaultWindows(t *testing.T) {
 		if restarted != endpoint {
 			t.Fatalf("endpoint changed: %s", restarted)
 		}
+		assertStartupStopped(t, o, before)
 		a.failWith(t, "handoff generated")
 		startChild(t, "agent", dir, o, map[string]string{"RESUME": "1", "EXPECT_UNKNOWN": "1"}).pass(t)
 		queryLedger(t, dir, 1, 0)
