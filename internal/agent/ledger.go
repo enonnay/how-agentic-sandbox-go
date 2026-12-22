@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 
+	"github.com/enonnay/how-agentic-sandbox-go/internal/schema"
 	"github.com/enonnay/how-agentic-sandbox-go/internal/state"
 )
 
@@ -16,12 +18,11 @@ type pending struct {
 }
 
 func initLedger(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	_, err = tx.Exec(`
+	return schema.Migrate(context.Background(), db, "agent.db", []schema.Migration{{
+		Version: 1,
+		Name:    "initial agent ledger schema",
+		Up: func(ctx context.Context, tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS task(
   id TEXT PRIMARY KEY, workspace TEXT NOT NULL, source_hash TEXT NOT NULL,
   mode TEXT NOT NULL, endpoint TEXT NOT NULL, resumed TEXT NOT NULL DEFAULT ''
@@ -42,22 +43,20 @@ func initLedger(db *sql.DB) error {
   deadline_at INTEGER,
   legacy INTEGER NOT NULL DEFAULT 0 CHECK(legacy IN (0,1))
  );
- `)
-	if err != nil {
-		return err
-	}
-	// v0.1 recorded assistant replies only. Its failed requests and deadline
-	// are unavailable. Preserve the lower bound and block fresh legacy calls.
-	_, err = tx.Exec(`
+ `); err != nil {
+				return err
+			}
+			// v0.1 recorded assistant replies only. Its failed requests and deadline
+			// are unavailable. Preserve the lower bound and block fresh legacy calls.
+			_, err := tx.ExecContext(ctx, `
  INSERT INTO budget(task_id,max_calls,calls_used,legacy)
  SELECT id,?,CASE WHEN mode='model'
  THEN (SELECT count(*) FROM messages WHERE json_extract(CAST(body AS TEXT),'$.role')='assistant')
  ELSE 0 END,mode='model' FROM task WHERE id NOT IN (SELECT task_id FROM budget)
 `, DefaultMaxCalls)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+			return err
+		},
+	}})
 }
 
 func readTask(db *sql.DB, id string) (task, error) {
