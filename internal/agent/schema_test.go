@@ -65,4 +65,3 @@ func TestAgentSchemaUnknownVersionFailsClosed(t *testing.T) {
 		t.Fatalf("expected unknown agent schema version, got %v", err)
 	}
 }
-
